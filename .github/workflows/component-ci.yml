@@ -1,0 +1,106 @@
+# Component CI — the minimum every WOOW custom integration gets (pipeline
+# decision Q599): hassfest, HACS validation where the repo is a HACS
+# repository, a syntax/import check and an offline boot against the Home
+# Assistant version the boxes ship (2026.7.2), and the repo's own tests.
+#
+# ruff, hassfest, the Service-layer tests and the panel build already run in ci.yml; this file adds HACS, the import check and the offline boot.
+#
+# The boot (`.github/ci/ha_component_check.py boot`) runs Home Assistant's own
+# bootstrap twice in a network namespace with a LAN interface and no route
+# out: once to create a config entry (through the integration's real config flow) and once to start again from
+# the stored entry, which is how every shipped box boots. Any ERROR or
+# CRITICAL log line, or any WARNING about blocking, fails it. What the boot
+# creates, and any log line it tolerates and why, is in .github/ci/boot.json.
+#
+# The runner is pinned to ubuntu-24.04 because the system packages below are
+# named for it (libturbojpeg is libturbojpeg0 on later releases).
+name: component-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so a change on Home Assistant's or HACS's side (hassfest and the
+  # HACS action are not pinned) shows up without anybody pushing here.
+  # GitHub disables a schedule after 60 days without a push to the default
+  # branch; re-enable it with `gh workflow enable component-ci`.
+  schedule:
+    - cron: "49 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: component-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOMAIN: woow_multi_protocol
+  COMPONENT_DIR: custom_components/woow_multi_protocol
+  HA_VERSION: "2026.7.2"
+  # Home Assistant 2026.7 needs Python >=3.14.2.
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  hacs:
+    name: HACS
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+          comment: false
+
+  home-assistant:
+    name: Home Assistant 2026.7.2 — imports and offline boot
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Home Assistant's default integrations shell out to ffmpeg and load
+      # libturbojpeg; without them they log ERRORs that are about this runner,
+      # not about the integration.
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libturbojpeg
+
+      # Everything the boot imports is installed here, online and under Home
+      # Assistant's own constraints, so the boot itself can run with pip off
+      # and no network.
+      - name: Install Home Assistant and the boot's requirements
+        run: |
+          python -m pip install --disable-pip-version-check "homeassistant==${HA_VERSION}"
+          constraints="$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
+          python .github/ci/ha_component_check.py requirements "$COMPONENT_DIR" > "$RUNNER_TEMP/boot-requirements.txt"
+          cat "$RUNNER_TEMP/boot-requirements.txt"
+          python -m pip install --disable-pip-version-check -r "$RUNNER_TEMP/boot-requirements.txt" -c "$constraints"
+
+      - name: Syntax and imports
+        run: python .github/ci/ha_component_check.py imports "$COMPONENT_DIR"
+
+      # Ubuntu 24.04 stops unprivileged users creating namespaces; the boot
+      # needs one for its network.
+      - name: Allow an unprivileged network namespace
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Offline boot (create the entry, then restart from it)
+        run: >-
+          python .github/ci/ha_component_check.py boot "$COMPONENT_DIR"
+          --spec .github/ci/boot.json --offline --keep "$RUNNER_TEMP/boot"
+
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-logs
+          path: ${{ runner.temp }}/boot
+          retention-days: 14
+          if-no-files-found: ignore
