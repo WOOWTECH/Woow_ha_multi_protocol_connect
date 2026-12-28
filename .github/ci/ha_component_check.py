@@ -51,6 +51,7 @@ import asyncio
 import importlib
 import json
 import os
+import pathlib
 import pkgutil
 import py_compile
 import re
@@ -60,7 +61,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+
+# `import pathlib` rather than `from pathlib import Path`: the repos this file
+# is copied into sort imports differently, and only plain imports sort the
+# same under both.
+Path = pathlib.Path
 
 LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} (\w+) ")
 # Always present for a custom integration, and says nothing about its health.
@@ -131,7 +136,9 @@ def _stage_component(component_dir: Path, root: Path) -> Path:
     shutil.copytree(
         component_dir,
         target,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "docs", ".devcontainer"),
+        ignore=shutil.ignore_patterns(
+            "__pycache__", "*.pyc", "tests", "docs", ".devcontainer"
+        ),
     )
     return target
 
@@ -146,9 +153,13 @@ def cmd_imports(args: argparse.Namespace) -> int:
         files = sorted(staged.rglob("*.py"))
         for file in files:
             try:
-                py_compile.compile(str(file), doraise=True, cfile=str(Path(tmp) / "compile-check.pyc"))
+                py_compile.compile(
+                    str(file), doraise=True, cfile=str(Path(tmp) / "compile-check.pyc")
+                )
             except py_compile.PyCompileError as err:
-                failures.append(f"compile {file.relative_to(staged)}: {err.msg.strip()}")
+                failures.append(
+                    f"compile {file.relative_to(staged)}: {err.msg.strip()}"
+                )
 
         sys.path.insert(0, tmp)
         package = f"custom_components.{domain}"
@@ -187,7 +198,9 @@ def cmd_imports(args: argparse.Namespace) -> int:
 def _network_reachable() -> bool:
     for host in ("1.1.1.1", "8.8.8.8", "140.82.112.3"):
         try:
-            socket.create_connection((host, 53 if host != "140.82.112.3" else 443), timeout=2).close()
+            socket.create_connection(
+                (host, 53 if host != "140.82.112.3" else 443), timeout=2
+            ).close()
             return True
         except OSError:
             continue
@@ -252,10 +265,14 @@ def _phase(phase: str, config_dir: Path, spec: dict, result_file: Path) -> int:
             return 1
 
         started = asyncio.Event()
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, lambda _e: started.set())
+        hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STARTED, lambda _e: started.set()
+        )
         run_task = asyncio.create_task(hass.async_run())
         try:
-            await asyncio.wait_for(started.wait(), timeout=spec.get("start_timeout", 300))
+            await asyncio.wait_for(
+                started.wait(), timeout=spec.get("start_timeout", 300)
+            )
         except TimeoutError:
             result["error"] = "Home Assistant did not reach STARTED"
             await hass.async_stop()
@@ -277,13 +294,20 @@ def _phase(phase: str, config_dir: Path, spec: dict, result_file: Path) -> int:
                         step = res["step_id"]
                         steps.append(step)
                         if res.get("errors"):
-                            result["error"] = f"flow step {step!r} errors: {res['errors']}"
+                            result["error"] = (
+                                f"flow step {step!r} errors: {res['errors']}"
+                            )
                             break
                         answer = (spec.get("answers") or {}).get(step, {})
-                        res = await flow.async_configure(res["flow_id"], user_input=answer)
+                        res = await flow.async_configure(
+                            res["flow_id"], user_input=answer
+                        )
                     result["flow_steps"] = steps
                     result["flow_result"] = str(res["type"])
-                    if str(res["type"]) not in ("create_entry", "FlowResultType.CREATE_ENTRY"):
+                    if str(res["type"]) not in (
+                        "create_entry",
+                        "FlowResultType.CREATE_ENTRY",
+                    ):
                         result.setdefault(
                             "error", f"flow ended in {res['type']}: {res.get('reason')}"
                         )
@@ -319,9 +343,9 @@ def _phase(phase: str, config_dir: Path, spec: dict, result_file: Path) -> int:
             if not entries:
                 result.setdefault("error", f"no {domain} config entry")
             elif any(e.state.value not in accept for e in entries):
+                states = [e.state.value for e in entries]
                 result.setdefault(
-                    "error",
-                    f"entry state {[e.state.value for e in entries]} not in {sorted(accept)}",
+                    "error", f"entry state {states} not in {sorted(accept)}"
                 )
             result["ok"] = "error" not in result
         except Exception as err:  # noqa: BLE001 - reported, not raised
@@ -361,7 +385,9 @@ def _scan_log(path: Path, allow: list[str]) -> tuple[list[str], int]:
         level = match.group(1)
         if level == "WARNING":
             warnings += 1
-        failing = level in ("ERROR", "CRITICAL") or (level == "WARNING" and BLOCKING.search(line))
+        failing = level in ("ERROR", "CRITICAL") or (
+            level == "WARNING" and BLOCKING.search(line)
+        )
         if failing and not any(p.search(line) for p in allowed):
             bad.append(line[:400])
     return bad, warnings
@@ -374,8 +400,14 @@ def cmd_boot(args: argparse.Namespace) -> int:
     if args.offline and not os.environ.get("HA_CHECK_IN_NETNS"):
         env = dict(os.environ, HA_CHECK_IN_NETNS="1")
         cmd = [
-            "unshare", "-rn", "sh", "-c", NETNS_SETUP + ' && exec "$@"', "sh",
-            sys.executable, *sys.argv,
+            "unshare",
+            "-rn",
+            "sh",
+            "-c",
+            NETNS_SETUP + ' && exec "$@"',
+            "sh",
+            sys.executable,
+            *sys.argv,
         ]
         return subprocess.call(cmd, env=env)
     if args.offline and _network_reachable():
@@ -399,8 +431,15 @@ def cmd_boot(args: argparse.Namespace) -> int:
         result_file = tmp / f"{phase}.json"
         with (tmp / f"{phase}.console.txt").open("w") as console:
             code = subprocess.call(
-                [sys.executable, __file__, "_phase", phase, str(config_dir),
-                 str(Path(args.spec).resolve()), str(result_file)],
+                [
+                    sys.executable,
+                    __file__,
+                    "_phase",
+                    phase,
+                    str(config_dir),
+                    str(Path(args.spec).resolve()),
+                    str(result_file),
+                ],
                 stdout=console,
                 stderr=subprocess.STDOUT,
             )

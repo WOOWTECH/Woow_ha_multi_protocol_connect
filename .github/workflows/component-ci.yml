@@ -3,17 +3,27 @@
 # repository, a syntax/import check and an offline boot against the Home
 # Assistant version the boxes ship (2026.7.2), and the repo's own tests.
 #
-# ruff, hassfest, the Service-layer tests and the panel build already run in ci.yml; this file adds HACS, the import check and the offline boot.
+# ruff, hassfest, the Service-layer tests and the panel build already run in
+# ci.yml; this file adds HACS, the import check and the offline boot.
 #
 # The boot (`.github/ci/ha_component_check.py boot`) runs Home Assistant's own
 # bootstrap twice in a network namespace with a LAN interface and no route
-# out: once to create a config entry (through the integration's real config flow) and once to start again from
-# the stored entry, which is how every shipped box boots. Any ERROR or
-# CRITICAL log line, or any WARNING about blocking, fails it. What the boot
-# creates, and any log line it tolerates and why, is in .github/ci/boot.json.
+# out: once to create a config entry (through the integration's real config
+# flow) and once to start again from the stored entry, which is how every
+# shipped box boots. Any ERROR or CRITICAL log line, or any WARNING about
+# blocking, fails it. What the boot creates, and any log line it tolerates and
+# why, is in .github/ci/boot.json.
 #
-# The runner is pinned to ubuntu-24.04 because the system packages below are
-# named for it (libturbojpeg is libturbojpeg0 on later releases).
+# Every action is pinned by commit SHA (the tag it was checked against is in
+# the comment). The hassfest and HACS containers are not: their checks are
+# meant to follow Home Assistant and HACS, and the weekly run is how a change
+# on their side shows up.
+#
+# The runner is pinned to ubuntu-24.04, not ubuntu-latest (26.04 now): the
+# job installs `libturbojpeg`, which is the 24.04 package name (26.04 calls it
+# libturbojpeg0), and 24.04 is what the boot was verified on. Home Assistant
+# 2026.7.2 itself only needs Python >=3.14.2, which setup-python provides on
+# either.
 name: component-ci
 
 on:
@@ -47,9 +57,11 @@ jobs:
     name: HACS
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: HACS validation
-        uses: hacs/action@main
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main, 2026-06-08 (last release 22.5.0 is from 2022)
         with:
           category: integration
           comment: false
@@ -58,9 +70,11 @@ jobs:
     name: Home Assistant 2026.7.2 — imports and offline boot
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -98,7 +112,7 @@ jobs:
 
       - name: Upload boot logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: boot-logs
           path: ${{ runner.temp }}/boot
