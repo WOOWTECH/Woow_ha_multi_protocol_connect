@@ -15,10 +15,10 @@
 # why, is in .github/ci/boot.json.
 #
 # Every action is pinned by commit SHA (the tag it was checked against is in
-# the comment), and the HACS validator runs from its image by digest (the
-# HACS job says how to bump it). The hassfest container is not pinned: its
-# checks are meant to follow Home Assistant, and the weekly run is how a
-# change on its side shows up.
+# the comment), and the HACS validator, wherever this repo runs it, runs
+# from its image by digest (its step says how to bump it). The hassfest
+# container is not pinned: its checks are meant to follow Home Assistant, and
+# the weekly run is how a change on its side shows up.
 #
 # The runner is pinned to ubuntu-24.04, not ubuntu-latest (26.04 now): the
 # job installs `libturbojpeg`, which is the 24.04 package name (26.04 calls it
@@ -32,7 +32,8 @@ on:
     branches: [main]
   pull_request:
   # Weekly, so a change on Home Assistant's side (hassfest is not pinned) or
-  # in the dist repos HACS validates shows up without anybody pushing here.
+  # in the repo as HACS reads it through the GitHub API shows up without
+  # anybody pushing here.
   # GitHub disables a schedule after 60 days without a push to the default
   # branch; re-enable it with `gh workflow enable component-ci`.
   schedule:
