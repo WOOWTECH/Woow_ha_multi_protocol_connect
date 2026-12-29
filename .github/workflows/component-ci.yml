@@ -15,9 +15,10 @@
 # why, is in .github/ci/boot.json.
 #
 # Every action is pinned by commit SHA (the tag it was checked against is in
-# the comment). The hassfest and HACS containers are not: their checks are
-# meant to follow Home Assistant and HACS, and the weekly run is how a change
-# on their side shows up.
+# the comment), and the HACS validator runs from its image by digest (the
+# HACS job says how to bump it). The hassfest container is not pinned: its
+# checks are meant to follow Home Assistant, and the weekly run is how a
+# change on its side shows up.
 #
 # The runner is pinned to ubuntu-24.04, not ubuntu-latest (26.04 now): the
 # job installs `libturbojpeg`, which is the 24.04 package name (26.04 calls it
@@ -30,8 +31,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Weekly, so a change on Home Assistant's or HACS's side (hassfest and the
-  # HACS action are not pinned) shows up without anybody pushing here.
+  # Weekly, so a change on Home Assistant's side (hassfest is not pinned) or
+  # in the dist repos HACS validates shows up without anybody pushing here.
   # GitHub disables a schedule after 60 days without a push to the default
   # branch; re-enable it with `gh workflow enable component-ci`.
   schedule:
@@ -57,14 +58,28 @@ jobs:
     name: HACS
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # HACS validation, run from its image by digest. hacs/action's
+      # action.yml only names the moving tag ghcr.io/hacs/action:main, so
+      # pinning the action's commit did not pin what runs. The env below is
+      # what that action hands its container (inputs as INPUT_*, plus the
+      # event file, read-only); it validates through the GitHub API with the
+      # job's read-only token and needs no checkout and no docker socket.
+      # Digest of ghcr.io/hacs/action:main as of 2026-11-30. To bump:
+      #   docker buildx imagetools inspect ghcr.io/hacs/action:main
+      # and put the index Digest it prints here.
       - name: HACS validation
-        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main, 2026-06-08 (last release 22.5.0 is from 2022)
-        with:
-          category: integration
-          comment: false
+        env:
+          HACS_IMAGE: ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+          INPUT_CATEGORY: integration
+          INPUT_IGNORE: ""
+        run: |
+          docker run --rm \
+            -e INPUT_GITHUB_TOKEN -e INPUT_CATEGORY -e INPUT_IGNORE \
+            -e GITHUB_REPOSITORY -e GITHUB_ACTOR \
+            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
+            -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" \
+            "$HACS_IMAGE"
 
   home-assistant:
     name: Home Assistant 2026.7.2 — imports and offline boot
